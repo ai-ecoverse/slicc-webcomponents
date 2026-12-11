@@ -35,7 +35,7 @@ panel.append(frame);
 | `show(annotations)` | Existing pins for the page. It validates them like a batch (below) and throws a `TypeError` otherwise, then sends them into the frame. |
 | `annotations` (read-only) | A copy of the pins last given to `show()`. |
 
-The element keeps its iframe in a closed shadow root. An iframe in a shadow tree isn't in `window.frames`, so SLICC's own scripts can't index into it. The iframe always has `sandbox="allow-scripts allow-same-origin allow-forms"` and `referrerpolicy="no-referrer"`, and no `allow` attribute, so it gets no delegated permissions. None of this is configurable. The page keeps its own origin and runs its scripts, because EDS pages decorate client-side and need both.
+The element keeps its iframe in a closed shadow root. An iframe in a shadow tree isn't in `window.frames`, so SLICC's own scripts can't index into it. The iframe always has `sandbox="allow-scripts allow-same-origin allow-forms"` and `referrerpolicy="no-referrer"`, and no `allow` attribute, so it gets no delegated permissions. None of this is configurable by the page or the hosting code. A host can only add the attributes the [host port](#host-port) lists. The page keeps its own origin and runs its scripts, because EDS pages decorate client-side and need both.
 
 ### Events
 
@@ -45,7 +45,7 @@ The element dispatches these events. They bubble and are not `composed`.
 |---|---|
 | `slicc-framebuster-load` | `{ id, frameName, url, origin, assisted }`, sent each time a document loads in the frame. |
 | `slicc-framebuster-annotations` | `{ id, frameName, url, origin, annotations }`: a validated batch the user sent. |
-| `slicc-framebuster-refused` | `{ id, frameName, url, reason }`. `reason` is `invalid-url`, `same-origin`, `host-refused` or `same-origin-document`. |
+| `slicc-framebuster-refused` | `{ id, frameName, url, reason }`. `reason` is `invalid-url`, `same-origin`, `host-refused` (the host rejected the frame, or resolved with a `src` the component can't use) or `same-origin-document`. |
 
 These events are for the panel's UI. Licks don't go through the component. mcpcat runs a command for each batch the user sends (ai-ecoverse/mcpcat#876), and that command sends the lick, so a panel that also licks from `slicc-framebuster-annotations` delivers every batch twice.
 
@@ -91,8 +91,12 @@ The extension (ai-ecoverse/slicc-extension#607) and the CLI (ai-ecoverse/slicc-c
 
 ```ts
 interface FramebusterHost {
-  allow(request: FrameRequest): unknown;
+  allow(request: FrameRequest): FrameAnswer | void | Promise<FrameAnswer | void>;
   release?(request: FrameRequest): unknown;
+}
+interface FrameAnswer {
+  src?: string;
+  attributes?: Record<string, string>;
 }
 interface FrameRequest {
   id: string;
@@ -103,6 +107,10 @@ interface FrameRequest {
 ```
 
 - The component calls `allow` before it creates the iframe, and creates it only once `allow` resolves (a value that isn't a promise counts). A rejection, or an `allow` that throws, refuses the frame (`host-refused`), and nothing loads. A host that wants mcpcat attached before the page's first script does that in `allow` too.
+- What `allow` resolves with shapes the iframe. Anything but a plain object counts as `{}`.
+  - `src`: the address the iframe loads, for a host whose header rule matches a marked address (the extension adds a fragment, say). It must be a string for a plain `http:` or `https:` URL, without a user name or password, on the request's `origin`. A relative value is resolved against `url`. Anything else refuses the frame (`host-refused`). Without it the iframe loads `url`. The `slicc-framebuster-load` event still reports `url`.
+  - `attributes`: attributes to set on the iframe, such as `credentialless: ''`. Names are lower-cased and must be plain (`a-z`, digits and `-`); values must be strings. The component skips `sandbox`, `allow`, `allowfullscreen`, `allowpaymentrequest`, `name`, `referrerpolicy`, `src`, `srcdoc`, `style`, `title`, `data-slicc-framebuster` and every `on…` attribute, so a host can't loosen the isolation below.
+- Once a host has allowed the frame, the iframe carries an empty `data-slicc-framebuster` attribute. A host that finds iframes by it (the CLI does) doesn't need the shadow root. Every attribute is set before `src`, so they exist when the first request goes out. A frame without a host, or whose host refused, doesn't carry the mark.
 - `release` comes once for every `allow`, and only after that `allow` has settled, so a host never gets a `release` before the resources of its `allow` exist. It comes when `src` changes, when the element is disconnected, or when the frame is refused. Its errors are ignored.
 - A host lifts the headers only for documents of `origin` in that frame, and never for SLICC's own origin. It refuses, or blocks, a framebuster frame that navigates to SLICC's origin. It grants nothing beyond being displayable: no sandbox flags, and no scripts except mcpcat's annotation scripts.
 

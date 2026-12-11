@@ -9,7 +9,9 @@ test('the package entry exports the framebuster without a DOM', async () => {
   assert.equal(entry.SANDBOX, 'allow-scripts allow-same-origin allow-forms');
   assert.deepEqual(Object.keys(entry).sort(), [
     'EVENTS',
+    'FIXED',
     'LIMITS',
+    'MARK',
     'MESSAGES',
     'NAME_PREFIX',
     'SANDBOX',
@@ -23,5 +25,6 @@ test('the package entry exports the framebuster without a DOM', async () => {
     'ownerOf',
     'parseSource',
     'plain',
+    'resolveAllowed',
   ]);
 });
