@@ -63,7 +63,7 @@ An annotation has the shape of mcpcat's Browser Annotation API annotations (mcpc
 
 - `event.source` is the current frame's window, and `event.origin` is `src`'s origin;
 - it carries no ports (the component closes any it gets);
-- its data is plain JSON (`null`, booleans, finite numbers, strings, arrays and plain objects, nested at most 16 deep);
+- its data is plain JSON (`null`, booleans, finite numbers, strings, arrays and plain objects, nested at most 16 deep, each object or array appearing once, with at most 200,000 values and 2,000,000 characters of strings and keys), so a structured-clone payload with shared references can't make the copy blow up. A `hello`'s other fields aren't read;
 - a batch holds 1 to 200 annotations and at most 1,000,000 characters of JSON;
 - the batch comes at least 500 ms after the last accepted one.
 
@@ -76,7 +76,7 @@ The framed page can't reach SLICC:
 - **Navigation.** There is no `allow-top-navigation*`, so `top.location = …`, `top.location.assign()` and `parent.location = …` throw a `SecurityError`, and a script frame-buster can't move SLICC. The page still renders after it tries.
 - **Popups.** There is no `allow-popups*`, so `window.open(…)` returns `null` for `_blank` and for `_top`, and nothing opens.
 - **Reading.** SLICC is a cross-origin parent, so `parent.document`, `top.document`, `parent.localStorage` and every other property but the cross-origin ones throw a `SecurityError`, and `window.frameElement` is `null`. `document.referrer` is empty. `location.ancestorOrigins` still gives SLICC's origin, as Chrome always does.
-- **Messages.** The module adds one capture `message` listener to `window`. A message whose `source` is a framebuster frame, or any frame nested in one, stops there with `stopImmediatePropagation()`, whether it is accepted or dropped. So no listener added after the module, and no bubbling listener, ever sees the page's messages. Messages from nested frames are always dropped.
+- **Messages.** The module adds one capture `message` listener to `window`. A message whose `source` is a framebuster frame, or any frame nested in one at any depth, stops there with `stopImmediatePropagation()`, whether it is accepted or dropped. The guard walks a source's `parent` chain to the top; a chain longer than 1,024 frames, or one it can't walk, is stopped too. So no listener added after the module, and no bubbling listener, ever sees the page's messages. Messages from nested frames are always dropped.
 - **SLICC's origin in the frame.** A page that navigates its own frame to SLICC's origin would be same-origin with SLICC, since the sandbox includes `allow-same-origin`. The component removes such a frame when it loads (`same-origin-document`), but its scripts may already have run, so the hosts below must not let a framebuster frame load SLICC's origin.
 
 What the component can't stop, which the hosting page has to handle (ai-ecoverse/slicc-spectrum#1220):
@@ -102,7 +102,7 @@ interface FrameRequest {
 ```
 
 - The component calls `allow` before it creates the iframe, and creates it only once `allow` resolves (a value that isn't a promise counts). A rejection, or an `allow` that throws, refuses the frame (`host-refused`), and nothing loads. A host that wants mcpcat attached before the page's first script does that in `allow` too.
-- `release` comes once for every `allow`: when `src` changes, when the element is disconnected, or when the frame is refused. Its errors are ignored.
+- `release` comes once for every `allow`, and only after that `allow` has settled, so a host never gets a `release` before the resources of its `allow` exist. It comes when `src` changes, when the element is disconnected, or when the frame is refused. Its errors are ignored.
 - A host lifts the headers only for documents of `origin` in that frame, and never for SLICC's own origin. It refuses, or blocks, a framebuster frame that navigates to SLICC's origin. It grants nothing beyond being displayable: no sandbox flags, and no scripts except mcpcat's annotation scripts.
 
 The integration tests include a reference host for each mode:

@@ -21,34 +21,55 @@ export const LIMITS = Object.freeze({
   annotations: 200,
   annotationBytes: 65_536,
   batchChars: 1_000_000,
+  chars: 2_000_000,
   depth: 16,
   id: 64,
   interval: 500,
-  nesting: 64,
+  nesting: 1024,
+  nodes: 200_000,
 });
 
-export function plain(value, depth = 0) {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  if (typeof value !== 'object' || depth >= LIMITS.depth) return undefined;
-  if (Array.isArray(value)) {
-    const copy = [];
-    for (const item of value) {
-      const inner = plain(item, depth + 1);
-      if (inner === undefined) return undefined;
-      copy.push(inner);
-    }
-    return copy;
-  }
+const isPlainObject = (value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return undefined;
-  const copy = {};
-  for (const key of Object.keys(value)) {
-    const inner = plain(value[key], depth + 1);
-    if (inner === undefined) return undefined;
-    copy[key] = inner;
+  return proto === Object.prototype || proto === null;
+};
+
+function copy(value, depth, budget) {
+  budget.nodes += 1;
+  if (budget.nodes > LIMITS.nodes) return undefined;
+  if (typeof value === 'string') {
+    budget.chars += value.length;
+    return budget.chars > LIMITS.chars ? undefined : value;
   }
-  return copy;
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== 'object' || depth >= LIMITS.depth || budget.seen.has(value))
+    return undefined;
+  budget.seen.add(value);
+  if (Array.isArray(value)) {
+    const out = [];
+    for (const item of value) {
+      const inner = copy(item, depth + 1, budget);
+      if (inner === undefined) return undefined;
+      out.push(inner);
+    }
+    return out;
+  }
+  if (!isPlainObject(value)) return undefined;
+  const out = {};
+  for (const key of Object.keys(value)) {
+    budget.chars += key.length;
+    if (budget.chars > LIMITS.chars) return undefined;
+    const inner = copy(value[key], depth + 1, budget);
+    if (inner === undefined) return undefined;
+    out[key] = inner;
+  }
+  return out;
+}
+
+export function plain(value) {
+  return copy(value, 0, { nodes: 0, chars: 0, seen: new Set() });
 }
 
 export function acceptAnnotation(value) {
@@ -68,12 +89,10 @@ export function acceptAnnotations(value) {
 }
 
 export function acceptMessage(data) {
-  const message = plain(data);
-  if (!message || typeof message !== 'object' || Array.isArray(message)) return undefined;
-  if (message.v !== VERSION) return undefined;
-  if (message.type === MESSAGES.hello) return { type: MESSAGES.hello };
-  if (message.type !== MESSAGES.batch) return undefined;
-  const annotations = acceptAnnotations(message.annotations);
+  if (!isPlainObject(data) || data.v !== VERSION) return undefined;
+  if (data.type === MESSAGES.hello) return { type: MESSAGES.hello };
+  if (data.type !== MESSAGES.batch) return undefined;
+  const annotations = acceptAnnotations(data.annotations);
   return annotations && annotations.length > 0 ? { type: MESSAGES.batch, annotations } : undefined;
 }
 
@@ -95,21 +114,24 @@ export function parseSource(value, base, forbidden) {
 
 const owners = new WeakMap();
 
+const unknown = Object.freeze({ element: null, direct: false });
+
 export function ownerOf(source, lookup = owners) {
   let current = source;
-  for (let depth = 0; current && depth < LIMITS.nesting; depth += 1) {
+  for (let depth = 0; depth < LIMITS.nesting; depth += 1) {
+    if (!current) return null;
     const found = lookup.get(current);
     if (found) return { element: found, direct: depth === 0 };
     let parent;
     try {
       parent = current.parent;
     } catch {
-      return null;
+      return unknown;
     }
-    if (!parent || parent === current) return null;
+    if (parent === current) return null;
     current = parent;
   }
-  return null;
+  return unknown;
 }
 
 const receivers = new WeakMap();
@@ -118,6 +140,7 @@ export function guard(event) {
   const found = ownerOf(event.source);
   if (!found) return false;
   event.stopImmediatePropagation();
+  if (!found.element) return true;
   const receive = receivers.get(found.element);
   if (found.direct && receive) receive(event);
   else found.element.dropped += 1;
@@ -245,19 +268,18 @@ export class SliccFramebuster extends Base {
       this.#mount(request);
       return;
     }
-    this.#allowed = { host, request };
-    Promise.resolve()
-      .then(() => host.allow({ ...request }))
-      .then(
-        () => {
-          if (generation !== this.#generation) return;
-          this.#assisted = true;
-          this.#mount(request);
-        },
-        () => {
-          if (generation === this.#generation) this.#refuse(request, 'host-refused');
-        }
-      );
+    const pending = Promise.resolve().then(() => host.allow({ ...request }));
+    this.#allowed = { host, request, pending };
+    pending.then(
+      () => {
+        if (generation !== this.#generation) return;
+        this.#assisted = true;
+        this.#mount(request);
+      },
+      () => {
+        if (generation === this.#generation) this.#refuse(request, 'host-refused');
+      }
+    );
   }
 
   #mount(request) {
@@ -330,11 +352,9 @@ export class SliccFramebuster extends Base {
     this.#assisted = false;
     this.#frame?.remove();
     this.#frame = null;
-    if (allowed) {
-      Promise.resolve()
-        .then(() => allowed.host.release?.({ ...allowed.request }))
-        .catch(() => {});
-    }
+    if (!allowed) return;
+    const release = () => allowed.host.release?.({ ...allowed.request });
+    allowed.pending.then(release, release).catch(() => {});
   }
 
   #emit(type, detail) {

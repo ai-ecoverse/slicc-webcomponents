@@ -198,6 +198,38 @@ test('messages from frames nested in the page are stopped and dropped', async (t
   assert.deepEqual(state, { leaked: [], annotations: [] });
 });
 
+test('messages from frames nested deeper than 64 levels are stopped too', async (t) => {
+  const page = await slicc(chrome, t);
+  const url = site.url('/deep?depth=70');
+  await page.evaluate((src) => {
+    window.deep = window.frame(src);
+  }, url);
+  const found = await results(chrome, url, 20000);
+  assert.equal(found.hops, 69);
+  await page.until(() => window.deep.dropped >= 2);
+  const state = await page.evaluate(() => ({
+    leaked: window.leaked,
+    annotations: window.events.filter((entry) => entry.type === 'slicc-framebuster-annotations'),
+  }));
+  assert.deepEqual(state, { leaked: [], annotations: [] });
+});
+
+test('a payload with shared references neither hangs SLICC nor gets through', async (t) => {
+  const page = await slicc(chrome, t);
+  const url = site.url('/bomb');
+  await page.evaluate((src) => {
+    window.bombed = window.frame(src);
+  }, url);
+  const found = await results(chrome, url);
+  assert.equal(found.posted, 3);
+  await page.within(5000, () => window.bombed.dropped >= 2);
+  const state = await page.evaluate(() => ({
+    leaked: window.leaked,
+    annotations: window.events.filter((entry) => entry.type === 'slicc-framebuster-annotations'),
+  }));
+  assert.deepEqual(state, { leaked: [], annotations: [] });
+});
+
 test('SLICC still hears its own messages', async (t) => {
   const page = await slicc(chrome, t);
   const leaked = await page.evaluate(async () => {

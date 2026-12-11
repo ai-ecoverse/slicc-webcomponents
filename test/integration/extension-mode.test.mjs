@@ -73,6 +73,21 @@ test('in extension mode, pages that refuse framing render in a framebuster frame
   await eventually(async () => (await sessionRules()).length === 0);
 });
 
+test('in extension mode, a frame removed while allow is pending leaves no rule', async (t) => {
+  const page = await slicc(chrome, t);
+  const id = await extension();
+  await page.evaluate(
+    (src, ext) => {
+      window.frame(src, window.extensionHost(ext)).remove();
+    },
+    site.url('/xfo?removed'),
+    id
+  );
+  await page.until(() => window.calls.some((call) => call.type === 'release'));
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
+  assert.deepEqual(await sessionRules(), []);
+});
+
 test('in extension mode, plain iframes stay refused, on SLICC and elsewhere', async (t) => {
   const page = await slicc(chrome, t);
   const id = await extension();

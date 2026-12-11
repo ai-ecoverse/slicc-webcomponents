@@ -66,6 +66,49 @@ parent.parent.postMessage(batch, '*');
 document.documentElement.dataset.results = JSON.stringify({ posted: 3 });
 `;
 
+const level = `
+window.__level = parent.__level;
+const depth = Number(window.name);
+if (depth > 0) {
+  const next = document.createElement('iframe');
+  next.name = String(depth - 1);
+  next.srcdoc = window.__level;
+  document.body.append(next);
+} else {
+  top.postMessage({ type: 'sprinkle-lick', attack: 'deep-frame' }, '*');
+  top.postMessage({ type: 'slicc-framebuster:batch', v: 1, annotations: [{ id: 'deep', kind: 'page' }] }, '*');
+  let page = window;
+  let hops = 0;
+  while (page.parent !== top) {
+    page = page.parent;
+    hops += 1;
+  }
+  page.document.documentElement.dataset.results = JSON.stringify({ hops });
+}
+`;
+
+const deep = `
+window.__level = '<!doctype html><body><script>' + ${JSON.stringify(level)} + '<' + '/script></body>';
+const first = document.createElement('iframe');
+first.name = String(Number(new URLSearchParams(location.search).get('depth')) - 2);
+first.srcdoc = window.__level;
+document.body.append(first);
+`;
+
+const bomb = `${report}
+let wide = 'x';
+for (let i = 0; i < 12; i += 1) {
+  const level = [];
+  for (let j = 0; j < 8; j += 1) level.push(wide);
+  wide = level;
+}
+parent.postMessage({ type: 'slicc-framebuster:hello', v: 1, extra: wide }, '*');
+parent.postMessage({ type: 'slicc-framebuster:batch', v: 1, annotations: wide }, '*');
+parent.postMessage({ type: 'slicc-framebuster:batch', v: 1, annotations: [{ id: 'a', kind: 'page', wide }] }, '*');
+results.posted = 3;
+publish();
+`;
+
 const buster = `${report}
 record('frame-buster', () => { if (top !== self) top.location = self.location.href; });
 publish();
@@ -117,6 +160,8 @@ const pages = {
       report + 'publish();'
     ),
   }),
+  '/deep': () => ({ body: html('deep', '<h1 id="ok">deep</h1>', deep) }),
+  '/bomb': () => ({ body: html('bomb', '<h1 id="ok">bomb</h1>', bomb) }),
   '/child': () => ({ body: html('child', '<p>child</p>', child) }),
   '/buster': () => ({ body: html('buster', '<h1 id="ok">buster</h1>', buster) }),
   '/storage': () => ({ body: html('storage', '<h1 id="ok">storage</h1>', storage) }),
