@@ -97,6 +97,20 @@ export async function childFrames(page) {
   return iframes(root);
 }
 
+const shadowFrames = (node) => [
+  ...(node.nodeName === 'IFRAME' ? [node.attributes] : []),
+  ...[...(node.children ?? []), ...(node.shadowRoots ?? [])].flatMap(shadowFrames),
+];
+
+export async function frameAttributes(page) {
+  const { root } = await page.send('DOM.getDocument', { depth: -1, pierce: true });
+  return shadowFrames(root).map((flat) => {
+    const pairs = [];
+    for (let i = 0; i < flat.length; i += 2) pairs.push([flat[i], flat[i + 1]]);
+    return pairs;
+  });
+}
+
 export const rendered = (chrome, url, ms = 3000) =>
   eventually(
     () => inFrame(chrome, url, () => document.getElementById('ok')?.textContent ?? null),

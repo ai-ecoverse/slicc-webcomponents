@@ -7,6 +7,19 @@ const encoder = new TextEncoder();
 export const TAG = 'slicc-framebuster';
 export const SANDBOX = 'allow-scripts allow-same-origin allow-forms';
 export const NAME_PREFIX = 'slicc-framebuster-';
+export const MARK = 'data-slicc-framebuster';
+export const FIXED = Object.freeze([
+  'allow',
+  'allowfullscreen',
+  'allowpaymentrequest',
+  'name',
+  'referrerpolicy',
+  'sandbox',
+  'src',
+  'srcdoc',
+  'style',
+  'title',
+]);
 export const MESSAGES = Object.freeze({
   hello: `${PREFIX}hello`,
   batch: `${PREFIX}batch`,
@@ -99,6 +112,28 @@ export function acceptMessage(data) {
   if (data.type !== MESSAGES.batch) return undefined;
   const annotations = acceptAnnotations(data.annotations);
   return annotations && annotations.length > 0 ? { type: MESSAGES.batch, annotations } : undefined;
+}
+
+export function resolveAllowed(answer, request) {
+  const wanted = isPlainObject(answer) ? answer : {};
+  let url = request.url;
+  if (wanted.src !== undefined) {
+    if (typeof wanted.src !== 'string') return undefined;
+    const parsed = parseSource(wanted.src, request.url, []);
+    if (parsed.origin !== request.origin) return undefined;
+    url = parsed.url;
+  }
+  const attributes = [];
+  if (isPlainObject(wanted.attributes)) {
+    for (const [name, value] of Object.entries(wanted.attributes)) {
+      const lower = name.toLowerCase();
+      const fixed = FIXED.includes(lower) || lower.startsWith('on') || lower === MARK;
+      if (/^[a-z][a-z0-9-]*$/.test(lower) && !fixed && typeof value === 'string') {
+        attributes.push([lower, value]);
+      }
+    }
+  }
+  return { url, attributes };
 }
 
 export function own(origin, ancestors = []) {
@@ -270,16 +305,21 @@ export class SliccFramebuster extends Base {
     this.#request = request;
     const host = this.#host;
     if (!host) {
-      this.#mount(request);
+      this.#mount(request, { url: request.url, attributes: [] });
       return;
     }
     const pending = Promise.resolve().then(() => host.allow({ ...request }));
     this.#allowed = { host, request, pending };
     pending.then(
-      () => {
+      (answer) => {
         if (generation !== this.#generation) return;
+        const resolved = resolveAllowed(answer, request);
+        if (!resolved) {
+          this.#refuse(request, 'host-refused');
+          return;
+        }
         this.#assisted = true;
-        this.#mount(request);
+        this.#mount(request, resolved);
       },
       () => {
         if (generation === this.#generation) this.#refuse(request, 'host-refused');
@@ -287,13 +327,15 @@ export class SliccFramebuster extends Base {
     );
   }
 
-  #mount(request) {
+  #mount(request, resolved) {
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', SANDBOX);
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.setAttribute('name', request.frameName);
     frame.setAttribute('title', this.label);
-    frame.setAttribute('src', request.url);
+    for (const [name, value] of resolved.attributes) frame.setAttribute(name, value);
+    if (this.#assisted) frame.setAttribute(MARK, '');
+    frame.setAttribute('src', resolved.url);
     frame.addEventListener('load', () => this.#loaded(frame, request));
     this.#frame = frame;
     this.#root.append(frame);

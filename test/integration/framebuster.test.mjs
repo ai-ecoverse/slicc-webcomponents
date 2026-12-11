@@ -4,6 +4,7 @@ import { framed } from './framed.mjs';
 import {
   childFrames,
   eventually,
+  frameAttributes,
   frameTargets,
   inFrame,
   launch,
@@ -357,6 +358,114 @@ test('a host that refuses keeps the page out', async (t) => {
   }, url);
   assert.deepEqual(outcome, { reason: 'host-refused', released: 1 });
   assert.equal(await childFrames(page), 0);
+});
+
+test('the frame loads the src the host resolves and takes its attributes', async (t) => {
+  const page = await slicc(chrome, t);
+  const url = site.url('/plain?asked');
+  const marked = site.url('/plain?asked&marked');
+  await page.evaluate(
+    (src, resolved) => {
+      window.frame(src, {
+        allow: () =>
+          Promise.resolve({
+            src: resolved,
+            attributes: {
+              credentialless: '',
+              Loading: 'lazy',
+              sandbox: 'allow-top-navigation',
+              allow: 'camera',
+              onload: 'window.top.leaked = 1',
+              style: 'display:none',
+              name: 'other',
+              'data-slicc-framebuster': 'forged',
+              'bad name': 'x',
+              count: 3,
+            },
+          }),
+      });
+    },
+    url,
+    marked
+  );
+  await loaded(page, url);
+  assert.deepEqual(
+    site.requests.filter((request) => request.url.startsWith('/plain?asked')).map((r) => r.url),
+    ['/plain?asked&marked']
+  );
+  assert.equal(await inFrame(chrome, marked, () => document.location.search), '?asked&marked');
+  const [attributes] = await frameAttributes(page);
+  const names = attributes.map(([name]) => name);
+  assert.equal(names.at(-1), 'src');
+  assert.ok(names.indexOf('data-slicc-framebuster') < names.indexOf('src'));
+  const map = Object.fromEntries(attributes);
+  assert.equal(map['data-slicc-framebuster'], '');
+  assert.equal(map.credentialless, '');
+  assert.equal(map.loading, 'lazy');
+  assert.equal(map.sandbox, 'allow-scripts allow-same-origin allow-forms');
+  assert.match(map.name, /^slicc-framebuster-/);
+  assert.equal(map.src, marked);
+  for (const dropped of ['allow', 'onload', 'style', 'bad name', 'count'])
+    assert.equal(dropped in map, false, dropped);
+  assert.equal(await page.evaluate(() => window.leaked.length), 0);
+});
+
+test('a host that resolves with nothing leaves the src and still marks the frame', async (t) => {
+  const page = await slicc(chrome, t);
+  const url = site.url('/plain?bare');
+  await page.evaluate((src) => window.frame(src, { allow: () => undefined }), url);
+  await loaded(page, url);
+  const [attributes] = await frameAttributes(page);
+  const map = Object.fromEntries(attributes);
+  assert.equal(map.src, url);
+  assert.equal(map['data-slicc-framebuster'], '');
+  assert.equal('credentialless' in map, false);
+});
+
+test('a resolved src on another origin or another scheme is refused', async (t) => {
+  const page = await slicc(chrome, t);
+  const url = site.url('/plain?redirected');
+  for (const resolved of [
+    'http://127.0.0.1/elsewhere',
+    'javascript:alert(1)',
+    'http://user:pass@localhost/',
+    7,
+  ]) {
+    const outcome = await page.evaluate(
+      async (src, answer) => {
+        const released = [];
+        const element = window.frame(src, {
+          allow: () => ({ src: answer }),
+          release: (request) => released.push(request.id),
+        });
+        const event = await new Promise((done) =>
+          element.addEventListener('slicc-framebuster-refused', (e) => done(e.detail))
+        );
+        await new Promise((done) => setTimeout(done, 0));
+        return { reason: event.reason, released: released.length, assisted: element.assisted };
+      },
+      url,
+      resolved
+    );
+    assert.deepEqual(outcome, { reason: 'host-refused', released: 1, assisted: false }, resolved);
+  }
+  assert.equal(await childFrames(page), 0);
+  assert.equal(
+    site.requests.some((request) => request.url.startsWith('/plain?redirected')),
+    false
+  );
+});
+
+test('without a host the frame is not marked', async (t) => {
+  const page = await slicc(chrome, t);
+  const url = site.url('/plain?unmarked');
+  await page.evaluate((src) => window.frame(src), url);
+  await loaded(page, url);
+  const [attributes] = await frameAttributes(page);
+  assert.equal(
+    attributes.some(([name]) => name === 'data-slicc-framebuster'),
+    false
+  );
 });
 
 test('changing src replaces the frame and its id', async (t) => {
