@@ -63,7 +63,12 @@ function copy(value, depth, budget) {
     if (budget.chars > LIMITS.chars) return undefined;
     const inner = copy(value[key], depth + 1, budget);
     if (inner === undefined) return undefined;
-    out[key] = inner;
+    Object.defineProperty(out, key, {
+      value: inner,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return out;
 }

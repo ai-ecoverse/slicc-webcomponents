@@ -63,7 +63,7 @@ An annotation has the shape of mcpcat's Browser Annotation API annotations (mcpc
 
 - `event.source` is the current frame's window, and `event.origin` is `src`'s origin;
 - it carries no ports (the component closes any it gets);
-- its data is plain JSON (`null`, booleans, finite numbers, strings, arrays and plain objects, nested at most 16 deep, each object or array appearing once, with at most 200,000 values and 2,000,000 characters of strings and keys), so a structured-clone payload with shared references can't make the copy blow up. A `hello`'s other fields aren't read;
+- its data is plain JSON, copied into fresh objects with every key, `__proto__` included, as an own property (`null`, booleans, finite numbers, strings, arrays and plain objects, nested at most 16 deep, each object or array appearing once, with at most 200,000 values and 2,000,000 characters of strings and keys), so a structured-clone payload with shared references can't make the copy blow up. A `hello`'s other fields aren't read;
 - a batch holds 1 to 200 annotations and at most 1,000,000 characters of JSON;
 - the batch comes at least 500 ms after the last accepted one.
 
@@ -83,6 +83,7 @@ What the component can't stop, which the hosting page has to handle (ai-ecoverse
 
 - the page can still `postMessage` to SLICC's other frames, such as sprinkles, through `parent.frames[i]`. The sandbox stops it from navigating them, but every frame's bridge has to check `event.source`;
 - a capture `message` listener added to SLICC's window before the module was imported runs before the guard.
+- a frame nested inside the page that loads SLICC's origin inherits `allow-scripts allow-same-origin`, so it is same-origin with SLICC and the component never sees its `load`. SLICC's own documents should send `Content-Security-Policy: frame-ancestors 'self'`, which refuses them under the page's origin, and the hosts must never lift framing headers for SLICC's origin.
 
 ### Host port
 
