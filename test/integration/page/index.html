@@ -1,0 +1,102 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>slicc</title>
+    <style>
+    slicc-framebuster,
+    iframe {
+      width: 480px;
+      height: 320px;
+    }
+    </style>
+    <script type="module">
+    import { EVENTS } from '/src/framebuster.js';
+
+    const describe = (data) => {
+      try {
+        return JSON.parse(JSON.stringify(data));
+      } catch {
+        return String(data);
+      }
+    };
+
+    window.slicc = { vault: 'secret' };
+    window.leaked = [];
+    window.addEventListener('message', (event) =>
+      window.leaked.push({ phase: 'bubble', origin: event.origin, data: describe(event.data) })
+    );
+    window.addEventListener(
+      'message',
+      (event) =>
+        window.leaked.push({ phase: 'capture', origin: event.origin, data: describe(event.data) }),
+      true
+    );
+    window.events = [];
+    for (const type of Object.values(EVENTS)) {
+      document.addEventListener(type, (event) =>
+        window.events.push({ type, detail: describe(event.detail) })
+      );
+    }
+
+    window.frame = (src, host) => {
+      const element = document.createElement('slicc-framebuster');
+      element.setAttribute('label', 'Page under review');
+      if (host) element.host = host;
+      element.src = src;
+      document.body.append(element);
+      return element;
+    };
+
+    window.plainFrame = (src) => {
+      const frame = document.createElement('iframe');
+      frame.src = src;
+      document.body.append(frame);
+      return frame;
+    };
+
+    window.calls = [];
+
+    window.extensionHost = (extension) => ({
+      allow: (request) =>
+        new Promise((resolve, reject) => {
+          window.calls.push({ type: 'allow', ...request });
+          chrome.runtime.sendMessage(extension, { type: 'allow', ...request }, (answer) => {
+            if (answer?.ok) resolve(answer);
+            else reject(new Error(answer?.error ?? chrome.runtime.lastError?.message ?? 'refused'));
+          });
+        }),
+      release: (request) => {
+        window.calls.push({ type: 'release', ...request });
+        chrome.runtime.sendMessage(extension, { type: 'release', ...request });
+      },
+    });
+
+    const pending = new Map();
+    window.answer = (id, ok) => {
+      const waiting = pending.get(id);
+      pending.delete(id);
+      if (ok) waiting?.resolve();
+      else waiting?.reject(new Error('refused'));
+    };
+
+    window.cliHost = () => ({
+      allow: (request) =>
+        new Promise((resolve, reject) => {
+          window.calls.push({ type: 'allow', ...request });
+          pending.set(request.id, { resolve, reject });
+          window.framebusterCli(JSON.stringify({ type: 'allow', ...request }));
+        }),
+      release: (request) => {
+        window.calls.push({ type: 'release', ...request });
+        window.framebusterCli(JSON.stringify({ type: 'release', ...request }));
+      },
+    });
+
+    window.ready = true;
+    </script>
+  </head>
+  <body>
+    <h1>SLICC</h1>
+  </body>
+</html>

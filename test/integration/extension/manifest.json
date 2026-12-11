@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "slicc-framebuster test host",
+  "version": "1.0.0",
+  "permissions": ["declarativeNetRequestWithHostAccess"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "worker.js" },
+  "externally_connectable": { "matches": ["http://127.0.0.1/*"] }
+}
