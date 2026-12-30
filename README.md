@@ -1,5 +1,7 @@
 # slicc-webcomponents
 
+![A smiling felt spider in a web hung with switches, sliders and buttons](https://raw.githubusercontent.com/ai-ecoverse/slicc-webcomponents/main/docs/hero.webp)
+
 Shared web components for SLICC. Implementations will later move here from slicc-spectrum and SLICC's `packages/webcomponents`. The first one is `<slicc-framebuster>`.
 
 ```js
